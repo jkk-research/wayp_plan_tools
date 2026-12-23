@@ -29,7 +29,7 @@ class ObstacleAvoidanceTrapezoid : public rclcpp::Node
         for (const auto &param : parameters)
         {
             RCLCPP_INFO_STREAM(this->get_logger(), "Param update: " << param.get_name().c_str() << ": " << param.value_to_string().c_str());
-            if (param.get_name() == "detour_length_ ")
+            if (param.get_name() == "detour_length_")
             {
                 detour_length_ = param.as_double();
             }
@@ -55,7 +55,7 @@ class ObstacleAvoidanceTrapezoid : public rclcpp::Node
             }
             if (param.get_name() == "lookahead_distance_")
             {
-                lookahead_distance_ = param.as_double();
+                lookahead_distance_ = param.as_int();
             }
         }
         return result;
@@ -93,9 +93,9 @@ class ObstacleAvoidanceTrapezoid : public rclcpp::Node
 
     geometry_msgs::msg::PoseStamped::SharedPtr current_pose_;
     geometry_msgs::msg::PoseArray::SharedPtr waypoints_;
-    int waypoints_size, closest_waypoint_index;
-    int lookahead_distance_ = 10.0;
-    int start_index, end_index, avoidance_start_index, avoidance_end_index;
+    int waypoints_size = 0, closest_waypoint_index = -1;
+    int lookahead_distance_ = 10;
+    int start_index = 0, end_index = 0, avoidance_start_index = 0, avoidance_end_index = 0;
 
     // Trapezoid parameters   TODO: Check if all needed
     double detour_length_ = 10.0;
@@ -114,15 +114,14 @@ class ObstacleAvoidanceTrapezoid : public rclcpp::Node
 
     void lane_callback(const geometry_msgs::msg::PoseArray::SharedPtr msg)
     {
-        int waypoints_size = msg->poses.size(); // This line gets the number of elements in PoseArray
+        waypoints_size = static_cast<int>(msg->poses.size()); // This line gets the number of elements in PoseArray
         waypoints_= msg;
-        
     }
     void current_pose_callback(const geometry_msgs::msg::PoseStamped::SharedPtr msg)
     {
         current_pose_= msg;
         if (waypoints_) {
-        int closest_waypoint_index = find_closest_waypoint(current_pose_->pose.position.x, current_pose_->pose.position.y, *waypoints_);
+            closest_waypoint_index = find_closest_waypoint(current_pose_->pose.position.x, current_pose_->pose.position.y, *waypoints_);
         }
     }
     
@@ -158,13 +157,17 @@ class ObstacleAvoidanceTrapezoid : public rclcpp::Node
         }
     }
 
+    if (!waypoints_ || !current_pose_ || closest_waypoint_index < 0) {
+        return;
+    }
+
     if (waypoints_size - closest_waypoint_index < lookahead_distance_) {
         lookahead_distance_ = waypoints_size - closest_waypoint_index;
     }
 
     std::vector<int> close_waypoints;
     for (int i = closest_waypoint_index; i < closest_waypoint_index + lookahead_distance_; ++i) {
-        if (i < waypoints_->poses.size() - 1) {
+        if (i < waypoints_size - 1) {
             double distance = line_length(
                 waypoints_->poses[i].position.x, waypoints_->poses[i+1].position.x,
                 waypoints_->poses[i].position.y, waypoints_->poses[i+1].position.y
@@ -198,15 +201,15 @@ class ObstacleAvoidanceTrapezoid : public rclcpp::Node
 
         double initial_orientation = compute_orientation(first_x, first_y, last_x, last_y);
        
-        int start_index = find_closest_waypoint(first_x - detour_ * std::cos(initial_orientation), first_y - detour_ * std::sin(initial_orientation), *waypoints_);
-        int end_index = find_closest_waypoint(last_x + return_ * std::cos(initial_orientation), last_y + return_ * std::sin(initial_orientation), *waypoints_);
-        int avoidance_start_index = find_closest_waypoint(first_x - avoid_detour_length * std::cos(initial_orientation), first_y - avoid_detour_length * std::sin(initial_orientation), *waypoints_);
-        int avoidance_end_index = find_closest_waypoint(last_x + avoid_return_length * std::cos(initial_orientation), avoid_return_length + return_ * std::sin(initial_orientation), *waypoints_);
+        start_index = find_closest_waypoint(first_x - detour_ * std::cos(initial_orientation), first_y - detour_ * std::sin(initial_orientation), *waypoints_);
+        end_index = find_closest_waypoint(last_x + return_ * std::cos(initial_orientation), last_y + return_ * std::sin(initial_orientation), *waypoints_);
+        avoidance_start_index = find_closest_waypoint(first_x - avoid_detour_length * std::cos(initial_orientation), first_y - avoid_detour_length * std::sin(initial_orientation), *waypoints_);
+        avoidance_end_index = find_closest_waypoint(last_x + avoid_return_length * std::cos(initial_orientation), last_y + avoid_return_length * std::sin(initial_orientation), *waypoints_);
 
         // RCLCPP_INFO(this->get_logger(), "Line length between first and last repeated index: %f", line_length);
-        }  
 
-    for (size_t i = start_index ; i < end_index+1; ++i) 
+    actual_len_of_avoid = 0.0;
+    for (int i = start_index; i <= end_index && i + 1 < waypoints_size; ++i)
     {
         double x1 = waypoints_->poses[i].position.x;
         double y1 = waypoints_->poses[i].position.y;
@@ -220,15 +223,15 @@ class ObstacleAvoidanceTrapezoid : public rclcpp::Node
 
         if (actual_len_of_avoid < detour_length_) 
         {
-           double distance = offset_distance_ * (actual_len_of_avoid / detour_length_);
+           distance = offset_distance_ * (actual_len_of_avoid / detour_length_);
         }
         else if (actual_len_of_avoid < detour_length_ + avoid_length) 
         {
-           double distance = offset_distance_;
+           distance = offset_distance_;
         }
         else if (actual_len_of_avoid < detour_length_ + avoid_length + return_length_) 
         {
-           double distance = offset_distance_ * (1 - (actual_len_of_avoid - detour_length_ - avoid_length) / return_length_);
+           distance = offset_distance_ * (1 - (actual_len_of_avoid - detour_length_ - avoid_length) / return_length_);
         }
         
 
@@ -257,7 +260,8 @@ class ObstacleAvoidanceTrapezoid : public rclcpp::Node
         waypoints_->poses[i].orientation.y = 0.0;
 
     }
-    
+    }
+
 
         
     RCLCPP_INFO(this->get_logger(), "Number of markers received: %zu", num_markers);
