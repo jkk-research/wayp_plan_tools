@@ -185,6 +185,12 @@ private:
 
     void waypointCallback(const geometry_msgs::msg::PoseArray &msg)
     {
+        // without a valid vehicle pose the closest waypoint would be searched from (0, 0), and the reinit (full trajectory) search would be wasted
+        if (transform_received == false)
+        {
+            RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "Waiting for the first transform: %s -> %s", tf_frame_id.c_str(), tf_child_frame_id.c_str());
+            return;
+        }
         target_pose_arr.poses.clear();
         pursuit_goal.header.frame_id = tf_frame_id;
         pursuit_goal.texture.header.frame_id = tf_frame_id;
@@ -448,10 +454,16 @@ private:
         pursuit_vizu_arr.markers[0] = pursuit_goal;
         pursuit_vizu_arr.markers[1] = pursuit_closest;
         pursuit_vizu_arr.markers[2] = cross_track_marker;
+        target_valid = true;
         // RCLCPP_INFO_STREAM(this->get_logger(), "transformInv: " << transformInverse.transform.translation.x << ", " << transformInverse.transform.translation.y << ", " << transformInverse.transform.translation.z);
     }
     void speedCallback(const std_msgs::msg::Float32MultiArray &msg)
     {
+        // CUR_WAYPOINT_ID is not meaningful until the first target is calculated
+        if (target_valid == false)
+        {
+            return;
+        }
         // speed data from the target waypoint
         if (static_speed_enabled)
         {
@@ -499,6 +511,7 @@ private:
         current_pose.orientation.y = transformStamped.transform.rotation.y;
         current_pose.orientation.z = transformStamped.transform.rotation.z;
         current_pose.orientation.w = transformStamped.transform.rotation.w;
+        transform_received = true;
         // RCLCPP_INFO_STREAM(this->get_logger(), "current_pose: " << current_pose.position.x << ", " << current_pose.position.y << ", " << current_pose.position.z);
     }
 
@@ -511,6 +524,11 @@ private:
     {
         // RCLCPP_INFO(this->get_logger(), "timer");
         getTransform();
+        // do not publish empty targets, the controllers read poses[0]
+        if (target_valid == false)
+        {
+            return;
+        }
         goal_pub_->publish(pursuit_vizu_arr);
         target_pub_->publish(target_pose_arr);
         speed_pub_->publish(speed_msg);
@@ -544,6 +562,8 @@ private:
     bool last_waypoint_reached = false;
     bool static_speed_enabled = false;
     bool traj_closed_loop = false; // Trajectory loop closure bool, if the trajectory is linear/open loop: false, if circular/cloded loop: true
+    bool transform_received = false; // true after the first successful tf lookup
+    bool target_valid = false;       // true after the first target is calculated from a valid pose
     bool reinit = true, interpolate_waypoints = false;
     double static_speed; // value of static speed in m/s
     visualization_msgs::msg::Marker pursuit_goal, pursuit_closest, cross_track_marker;
